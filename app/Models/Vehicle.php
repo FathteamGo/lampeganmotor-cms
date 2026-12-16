@@ -185,4 +185,85 @@ class Vehicle extends Model
     );
 }
 
+    // =======================
+    // NORMALISASI IDENTITAS KENDARAAN
+    // =======================
+
+    /**
+     * Isian yang berarti "belum ada / kosong". Disimpan sebagai NULL agar tidak
+     * bentrok dengan index UNIQUE (MySQL mengizinkan banyak NULL, tapi tidak
+     * mengizinkan banyak "-").
+     */
+    public const EMPTY_IDENTIFIER_PLACEHOLDERS = [
+        '', '-', '--', '---', '.', '0', '00', '000', 'X', 'XX', 'XXX',
+        'N/A', 'NA', 'NULL', 'NONE', 'NIHIL', 'KOSONG', 'TIDAK ADA', 'BELUM ADA', 'BELUM',
+    ];
+
+    /** Rapikan nomor identitas: trim, huruf besar, spasi ganda jadi satu; placeholder → null. */
+    public static function normalizeIdentifier(mixed $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        $value = strtoupper(trim(preg_replace('/\s+/', ' ', (string) $value)));
+
+        return in_array($value, self::EMPTY_IDENTIFIER_PLACEHOLDERS, true) ? null : $value;
+    }
+
+    /**
+     * Format plat nomor Indonesia: kode wilayah (1-2 huruf), nomor (1-4 angka),
+     * seri (0-3 huruf). Contoh: "D 1234 ABC", "B 12 XY", "AB 1 C".
+     */
+    public const LICENSE_PLATE_PATTERN = '/^([A-Z]{1,2})(\d{1,4})([A-Z]{0,3})$/';
+
+    /**
+     * Rapikan plat nomor ke format baku "D 1234 ABC".
+     * "d4253yx", "D-4253-YX", "D 4253YX" → "D 4253 YX".
+     * Kalau tidak cocok pola, dikembalikan apa adanya (sudah di-uppercase).
+     */
+    public static function normalizeLicensePlate(mixed $value): ?string
+    {
+        $value = self::normalizeIdentifier($value);
+
+        if ($value === null) {
+            return null;
+        }
+
+        $compact = preg_replace('/[\s\-\.]+/', '', $value);
+
+        if (preg_match(self::LICENSE_PLATE_PATTERN, $compact, $m)) {
+            return trim("{$m[1]} {$m[2]} {$m[3]}");
+        }
+
+        return $value;
+    }
+
+    public static function isValidLicensePlate(?string $value): bool
+    {
+        $value = self::normalizeLicensePlate($value);
+
+        return $value === null
+            || (bool) preg_match(self::LICENSE_PLATE_PATTERN, str_replace(' ', '', $value));
+    }
+
+    protected function vin(): Attribute
+    {
+        return Attribute::make(set: fn ($value) => self::normalizeIdentifier($value));
+    }
+
+    protected function engineNumber(): Attribute
+    {
+        return Attribute::make(set: fn ($value) => self::normalizeIdentifier($value));
+    }
+
+    protected function licensePlate(): Attribute
+    {
+        return Attribute::make(set: fn ($value) => self::normalizeLicensePlate($value));
+    }
+
+    protected function bpkbNumber(): Attribute
+    {
+        return Attribute::make(set: fn ($value) => self::normalizeIdentifier($value));
+    }
 }

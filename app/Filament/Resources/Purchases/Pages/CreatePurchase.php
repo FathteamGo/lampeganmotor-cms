@@ -13,6 +13,7 @@ use App\Models\VehiclePhoto;
 use Filament\Resources\Pages\CreateRecord;
 use Filament\Notifications\Notification;
 use Illuminate\Validation\ValidationException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Log;
 
 class CreatePurchase extends CreateRecord
@@ -166,6 +167,23 @@ class CreatePurchase extends CreateRecord
         } catch (ValidationException $e) {
             // Penolakan yang sah (mis. buyback motor yang masih dalam pengiriman).
             // Bukan error aplikasi — jangan dicatat sebagai error.
+            throw $e;
+        } catch (UniqueConstraintViolationException $e) {
+            // Jaring pengaman: kalau lolos validasi form (mis. dua admin input
+            // bersamaan), tampilkan pesan di field, bukan halaman error 500.
+            $fields = [
+                'bpkb_number' => 'Nomor BPKB',
+                'license_plate' => 'Plat Nomor',
+                'engine_number' => 'Nomor Mesin',
+                'vin' => 'Nomor Rangka',
+            ];
+            foreach ($fields as $field => $label) {
+                if (str_contains($e->getMessage(), "vehicles_{$field}_unique")) {
+                    throw ValidationException::withMessages([
+                        "data.{$field}" => "{$label} ini sudah dipakai motor lain. Periksa kembali, atau kosongkan jika belum ada.",
+                    ]);
+                }
+            }
             throw $e;
         } catch (\Exception $e) {
             Log::error('Gagal menyimpan pembelian', [

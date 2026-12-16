@@ -17,6 +17,8 @@ use Filament\Forms;
 use Filament\Notifications\Notification;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use App\Rules\UniqueVehicleIdentifier;
+use App\Rules\ValidLicensePlate;
 use Illuminate\Support\Facades\Storage;
 
 class RequestsTable
@@ -132,19 +134,16 @@ class RequestsTable
                             ->maxLength(255)
                             ->default(fn (VehicleRequest $r) => $r->license_plate)
                             ->placeholder(fn (VehicleRequest $r) => $r->license_plate)
-                            ->rule(
-                                Rule::unique('vehicles', 'license_plate')
-                                    ->where(fn ($q) => $q->whereNotNull('license_plate'))
-                            )
+                            ->helperText('Format: D 1234 ABC.')
+                            ->rule(new ValidLicensePlate())
+                            ->rule(new UniqueVehicleIdentifier('license_plate', 'Plat Nomor'))
                             ->nullable(),
 
                         Forms\Components\TextInput::make('bpkb_number')
                             ->label(__('tables.bpkb_number'))
                             ->maxLength(255)
-                            ->rule(
-                                Rule::unique('vehicles','bpkb_number')
-                                    ->where(fn ($q) => $q->whereNotNull('bpkb_number'))
-                            ),
+                            ->helperText('Kosongkan jika BPKB belum ada.')
+                            ->rule(new UniqueVehicleIdentifier('bpkb_number', 'Nomor BPKB')),
 
                         Forms\Components\TextInput::make('purchase_price')
                             ->label(__('tables.purchase_price'))

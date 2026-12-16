@@ -11,9 +11,15 @@ use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Forms\Components\Placeholder;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
+use App\Models\Vehicle;
+use App\Rules\UniqueVehicleIdentifier;
+use App\Rules\ValidLicensePlate;
 use Illuminate\Support\Facades\Storage;
 use Intervention\Image\ImageManager;
 use Intervention\Image\Drivers\Gd\Driver;
@@ -100,22 +106,58 @@ class PurchaseForm
                         ->label('Nomor Rangka')
                         ->placeholder('MH1JFH115HK123456')
                         ->required(fn($record) => !$record)
+                        ->dehydrateStateUsing(fn ($state) => Vehicle::normalizeIdentifier($state) ?? $state)
+                        ->rule(fn ($record) => self::notPlaceholder('Nomor Rangka', $record))
                         ->readOnly(fn($record) => $record !== null),
 
                     TextInput::make('engine_number')
                         ->label('Nomor Mesin')
                         ->placeholder('JFH1E1234567')
                         ->required(fn($record) => !$record)
+                        ->dehydrateStateUsing(fn ($state) => Vehicle::normalizeIdentifier($state) ?? $state)
+                        ->rule(fn ($record) => self::notPlaceholder('Nomor Mesin', $record))
                         ->readOnly(fn($record) => $record !== null),
 
                     TextInput::make('license_plate')
                         ->label('Plat Nomor')
                         ->placeholder('D 1234 ABC')
+                        ->helperText('Format: D 1234 ABC. Kosongkan jika belum ada.')
+                        ->maxLength(20)
+                        ->live(onBlur: true)
+                        ->afterStateUpdated(fn ($state, Set $set) => $set('license_plate', Vehicle::normalizeLicensePlate($state)))
+                        ->dehydrateStateUsing(fn ($state) => Vehicle::normalizeLicensePlate($state))
+                        ->rule(new ValidLicensePlate(), fn ($record) => $record === null)
+                        ->rule(fn (Get $get, $record) => new UniqueVehicleIdentifier(
+                            'license_plate', 'Plat Nomor', self::ownVehicleId($get, $record)
+                        ))
                         ->readOnly(fn($record) => $record !== null),
+
+                    Toggle::make('bpkb_pending')
+                        ->label('BPKB belum ada')
+                        ->helperText('Aktifkan jika BPKB belum diterima. Nomor BPKB bisa dilengkapi nanti.')
+                        ->live()
+                        ->dehydrated(false)
+                        ->afterStateHydrated(fn (Toggle $component, $record) => $record
+                            ? $component->state(blank($record->vehicle?->bpkb_number))
+                            : null)
+                        ->afterStateUpdated(fn ($state, Set $set) => $state ? $set('bpkb_number', null) : null)
+                        ->disabled(fn ($record) => $record !== null)
+                        ->inline(false),
 
                     TextInput::make('bpkb_number')
                         ->label('Nomor BPKB')
-                        ->placeholder('A1234567890')
+                        ->placeholder(fn (Get $get) => $get('bpkb_pending') ? 'BPKB belum ada' : 'A1234567890')
+                        ->maxLength(50)
+                        ->required(fn (Get $get, $record) => ! $record && ! $get('bpkb_pending'))
+                        ->validationMessages([
+                            'required' => 'Isi Nomor BPKB, atau aktifkan "BPKB belum ada".',
+                        ])
+                        ->disabled(fn (Get $get) => (bool) $get('bpkb_pending'))
+                        ->dehydrated()
+                        ->dehydrateStateUsing(fn ($state, Get $get) => $get('bpkb_pending') ? null : Vehicle::normalizeIdentifier($state))
+                        ->rule(fn (Get $get, $record) => new UniqueVehicleIdentifier(
+                            'bpkb_number', 'Nomor BPKB', self::ownVehicleId($get, $record)
+                        ))
                         ->readOnly(fn($record) => $record !== null),
 
                     TextInput::make('engine_specification')
@@ -438,5 +480,40 @@ class PurchaseForm
         $harga = (float) $clean;
         $tambahan = self::calculateAdditionalTotal($get);
         return $harga + $tambahan;
+    }
+
+    /**
+     * ID kendaraan "milik sendiri" yang boleh memakai nomor yang sama:
+     * - Edit: kendaraan dari pembelian ini.
+     * - Create buyback: kendaraan lama yang cocok No. Rangka / No. Mesin-nya.
+     */
+    protected static function ownVehicleId(Get $get, $record): ?int
+    {
+        if ($record?->vehicle_id) {
+            return (int) $record->vehicle_id;
+        }
+
+        $vin = Vehicle::normalizeIdentifier($get('vin'));
+        $engine = Vehicle::normalizeIdentifier($get('engine_number'));
+
+        if (! $vin && ! $engine) {
+            return null;
+        }
+
+        return Vehicle::query()
+            ->where(fn ($q) => $q
+                ->when($vin, fn ($q) => $q->orWhere('vin', $vin))
+                ->when($engine, fn ($q) => $q->orWhere('engine_number', $engine)))
+            ->value('id');
+    }
+
+    /** No. Rangka / No. Mesin wajib diisi nomor asli, bukan "-" dsb. */
+    protected static function notPlaceholder(string $label, $record): \Closure
+    {
+        return function (string $attribute, $value, \Closure $fail) use ($label, $record) {
+            if (! $record && filled($value) && Vehicle::normalizeIdentifier($value) === null) {
+                $fail("{$label} wajib diisi nomor yang benar, tidak boleh \"{$value}\".");
+            }
+        };
     }
 }

@@ -7,8 +7,14 @@ use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\RichEditor;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
+use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
+use App\Models\Vehicle;
+use App\Rules\ValidLicensePlate;
 use Filament\Schemas\Schema;
 use Illuminate\Validation\Rule;
+use App\Rules\UniqueVehicleIdentifier;
 use Illuminate\Support\Facades\Storage;
 use Intervention\Image\ImageManager;
 use Intervention\Image\Drivers\Gd\Driver;
@@ -72,19 +78,37 @@ class VehicleForm
 
                 TextInput::make('license_plate')
                     ->label('Plat Nomor')
-                    ->maxLength(255)
-                    ->rule(fn ($record) => Rule::unique('vehicles', 'license_plate')->ignore($record))
-                    ->validationMessages([
-                        'unique' => 'Plat Nomor sudah terdaftar.',
-                    ]),
+                    ->placeholder('D 1234 ABC')
+                    ->helperText('Format: D 1234 ABC. Kosongkan jika belum ada.')
+                    ->maxLength(20)
+                    ->live(onBlur: true)
+                    ->afterStateUpdated(fn ($state, Set $set) => $set('license_plate', Vehicle::normalizeLicensePlate($state)))
+                    ->rule(fn ($record) => new ValidLicensePlate($record?->license_plate))
+                    ->rule(fn ($record) => new UniqueVehicleIdentifier('license_plate', 'Plat Nomor', $record?->id)),
+
+                Toggle::make('bpkb_pending')
+                    ->label('BPKB belum ada')
+                    ->helperText('Aktifkan jika BPKB belum diterima.')
+                    ->live()
+                    ->dehydrated(false)
+                    ->afterStateHydrated(fn (Toggle $component, $record) => $record
+                        ? $component->state(blank($record->bpkb_number))
+                        : null)
+                    ->afterStateUpdated(fn ($state, Set $set) => $state ? $set('bpkb_number', null) : null)
+                    ->inline(false),
 
                 TextInput::make('bpkb_number')
                     ->label('Nomor BPKB')
-                    ->maxLength(255)
-                    ->rule(fn ($record) => Rule::unique('vehicles', 'bpkb_number')->ignore($record))
+                    ->placeholder(fn (Get $get) => $get('bpkb_pending') ? 'BPKB belum ada' : 'A1234567890')
+                    ->maxLength(50)
+                    ->required(fn (Get $get) => ! $get('bpkb_pending'))
                     ->validationMessages([
-                        'unique' => 'Nomor BPKB sudah terdaftar.',
-                    ]),
+                        'required' => 'Isi Nomor BPKB, atau aktifkan "BPKB belum ada".',
+                    ])
+                    ->disabled(fn (Get $get) => (bool) $get('bpkb_pending'))
+                    ->dehydrated()
+                    ->dehydrateStateUsing(fn ($state, Get $get) => $get('bpkb_pending') ? null : $state)
+                    ->rule(fn ($record) => new UniqueVehicleIdentifier('bpkb_number', 'Nomor BPKB', $record?->id)),
 
                 // ========= HARGA DENGAN FORMAT (FIX TOTAL) =========
 
